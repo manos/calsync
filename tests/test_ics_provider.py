@@ -796,3 +796,30 @@ def test_an_oversized_feed_names_the_host_through_the_provider(urlopen, monkeypa
     assert "www.tripit.com" in str(excinfo.value)
     assert "64" in str(excinfo.value)
     assert TOKEN not in str(excinfo.value)
+
+
+def test_a_corrupted_zoneinfo_utc_fails_loudly_instead_of_shifting_events(tmp_path):
+    """When Docker bind-mounts /etc/localtime over Etc/UTC, ZoneInfo('UTC') is non-UTC."""
+    import importlib.resources
+    import zoneinfo
+    from pathlib import Path
+
+    tz_dir = tmp_path / "tzinfo"
+    tz_dir.mkdir()
+    system_file = Path("/usr/share/zoneinfo/America/Denver")
+    if system_file.is_file():
+        data = system_file.read_bytes()
+    else:
+        data = (
+            importlib.resources.files("tzdata.zoneinfo").joinpath("America", "Denver").read_bytes()
+        )
+    (tz_dir / "UTC").write_bytes(data)
+    previous = zoneinfo.TZPATH
+    zoneinfo.reset_tzpath([str(tz_dir)])
+    zoneinfo.ZoneInfo.clear_cache()
+    try:
+        with pytest.raises(RuntimeError, match="UTC"):
+            provider(StubFeed(ONE_HOUR)).list_events(WINDOW)
+    finally:
+        zoneinfo.reset_tzpath(previous)
+        zoneinfo.ZoneInfo.clear_cache()

@@ -80,7 +80,10 @@ def config_roundtrip() -> None:
     """pydantic + pyyaml + zoneinfo: the config path that `calsync validate` walks."""
     import zoneinfo
 
+    from calsync.providers.ical import verify_utc_zoneinfo
+
     zoneinfo.ZoneInfo("Europe/Berlin")
+    verify_utc_zoneinfo()
 
 
 def native_extensions() -> None:

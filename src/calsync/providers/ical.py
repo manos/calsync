@@ -9,6 +9,7 @@ would key the same occurrence differently and mirror it twice.
 from __future__ import annotations
 
 import datetime as dt
+from zoneinfo import ZoneInfo
 
 from icalendar import Event as IEvent
 from icalendar import vDuration
@@ -27,6 +28,33 @@ from calsync.model import Marker
 APPLE_TRAVEL_DURATION = "X-APPLE-TRAVEL-DURATION"
 # The longest run of calendar-controlled text quoted back in a failure message.
 MAX_VALUE_DETAIL = 50
+
+
+# Dates six months apart so a DST-observing zone that is UTC+0 in winter (like
+# Europe/London) still fails the UTC check in summer.
+_UTC_PROBE_DATES = (dt.datetime(2026, 1, 1), dt.datetime(2026, 7, 1))
+
+
+def verify_utc_zoneinfo() -> None:
+    """Fail fast if the system zoneinfo database's UTC zone is not actually UTC.
+
+    Debian-based Python images ship ``/etc/localtime`` as a symlink to
+    ``/usr/share/zoneinfo/Etc/UTC``. Bind-mounting the host's ``/etc/localtime``
+    into such a container follows that symlink and overwrites ``Etc/UTC`` with
+    the host's zone file, causing ``icalendar`` (which decodes ``Z`` timestamps
+    with ``ZoneInfo("UTC")``) to silently shift every UTC event by the host's
+    offset.
+    """
+    utc = ZoneInfo("UTC")
+    for sample in _UTC_PROBE_DATES:
+        offset = utc.utcoffset(sample)
+        if offset != dt.timedelta(0):
+            tzname = utc.tzname(sample)
+            raise RuntimeError(
+                f"ZoneInfo('UTC') has non-zero UTC offset {offset} ({tzname!r}); "
+                "refusing to sync with corrupted timezone data "
+                "(remove any /etc/localtime bind mount and set TZ instead)"
+            )
 
 
 def as_utc(value: dt.datetime | dt.date) -> tuple[dt.datetime, bool]:
@@ -52,6 +80,7 @@ def text(component: IEvent, name: str) -> str:
 
 def span(component: IEvent) -> tuple[dt.datetime, dt.datetime, bool]:
     """Start, end and all-day-ness of one VEVENT, in UTC."""
+    verify_utc_zoneinfo()
     start, all_day = as_utc(component.decoded("dtstart"))
     if "dtend" in component:
         end, _ = as_utc(component.decoded("dtend"))

@@ -256,3 +256,67 @@ def test_auth_needs_client_credentials(capsys, monkeypatch):
 
     assert main(["auth"]) == 1
     assert "--client-id" in capsys.readouterr().err
+
+
+def _poison_utc_zoneinfo(tmp_path, target_zone: str):
+    """Point zoneinfo's search path at a UTC file holding another zone's TZif bytes.
+
+    Reproduces what Docker does when ``/etc/localtime:/etc/localtime:ro`` follows a
+    container symlink into ``/usr/share/zoneinfo/Etc/UTC`` and overwrites it with
+    the host's timezone file.
+    """
+    import importlib.resources
+    import zoneinfo
+    from pathlib import Path
+
+    tz_dir = tmp_path / "tzinfo"
+    tz_dir.mkdir()
+    system_file = Path("/usr/share/zoneinfo") / target_zone
+    if system_file.is_file():
+        data = system_file.read_bytes()
+    else:
+        parts = target_zone.split("/")
+        data = importlib.resources.files("tzdata.zoneinfo").joinpath(*parts).read_bytes()
+    (tz_dir / "UTC").write_bytes(data)
+    previous = zoneinfo.TZPATH
+    zoneinfo.reset_tzpath([str(tz_dir)])
+    zoneinfo.ZoneInfo.clear_cache()
+
+    def restore():
+        zoneinfo.reset_tzpath(previous)
+        zoneinfo.ZoneInfo.clear_cache()
+
+    return restore
+
+
+def test_sync_refuses_to_run_when_zoneinfo_utc_is_corrupted(tmp_path, capsys):
+    """If /etc/localtime overmounted Etc/UTC, ZoneInfo('UTC') carries a non-zero offset.
+
+    Running anyway would silently shift every Z timestamp by the host's offset.
+    """
+    restore = _poison_utc_zoneinfo(tmp_path, "America/Denver")
+    try:
+        dest = FakeProvider()
+        providers = {"a": FakeProvider([event("x")]), "b": dest}
+        code = main(
+            ["sync", "--once", "--config", write_config(tmp_path)],
+            factory=lambda name, account, calendar: providers[name],
+        )
+
+        assert code == 1
+        assert dest.calls == []
+        assert "UTC" in capsys.readouterr().err
+    finally:
+        restore()
+
+
+def test_validate_refuses_when_zoneinfo_utc_observes_dst(tmp_path, capsys):
+    """A zone like Europe/London is UTC+0 in winter and +01:00 in summer."""
+    restore = _poison_utc_zoneinfo(tmp_path, "Europe/London")
+    try:
+        code = main(["validate", "--config", write_config(tmp_path)])
+
+        assert code == 1
+        assert "UTC" in capsys.readouterr().err
+    finally:
+        restore()

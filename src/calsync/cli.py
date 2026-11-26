@@ -13,6 +13,7 @@ from pathlib import Path
 from calsync.auth import mint_refresh_token
 from calsync.config import ConfigError, load_config_file, parse_duration
 from calsync.providers.factory import build_provider
+from calsync.providers.ical import verify_utc_zoneinfo
 from calsync.runner import DEFAULT_HEARTBEAT, ProviderFactory, run_forever, run_pass
 
 DEFAULT_CONFIG_PATH = "/config.yaml"
@@ -100,8 +101,9 @@ def main(argv: list[str] | None = None, factory: ProviderFactory = build_provide
         return 0 if age < 2 * interval.total_seconds() else 1
 
     try:
+        verify_utc_zoneinfo()
         config = load_config_file(args.config, env=os.environ)
-    except ConfigError as exc:
+    except (ConfigError, RuntimeError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
 

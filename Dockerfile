@@ -93,7 +93,16 @@ FROM python:${PYTHON_TAG} AS runtime
 # Nothing else is deleted here on purpose: removing the base image's pip, idlelib or C
 # headers in this stage would only stack whiteouts on top of the layers that still carry
 # them, costing a layer and reclaiming nothing.
-RUN useradd --system --uid 10001 --create-home calsync
+#
+# python:3.13-slim ships /etc/localtime as a symlink to /usr/share/zoneinfo/Etc/UTC.
+# Bind-mounting a host's /etc/localtime over that symlink follows it and overwrites
+# Etc/UTC with the host's zone file, silently shifting every Z timestamp icalendar
+# parses. Replacing the symlink with a regular copy isolates Etc/UTC even if an
+# operator mounts /etc/localtime.
+RUN useradd --system --uid 10001 --create-home calsync \
+    && rm -f /etc/localtime \
+    && cp /usr/share/zoneinfo/Etc/UTC /etc/localtime \
+    && test ! -L /etc/localtime
 
 WORKDIR /app
 COPY --from=build /opt/venv /opt/venv
